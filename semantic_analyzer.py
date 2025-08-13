@@ -106,14 +106,16 @@ class SemanticAnalyzer:
             'consultation_words': ['посоветуй', 'предложи', 'помоги выбрать', 'что думаешь', 'стоит ли'],
             'planning_indicators': ['планирую', 'собираюсь', 'думаю о том', 'хочу обсудить', 'перед тем как'],
             'comparison_words': ['лучше', 'хуже', 'сравни', 'варианты', 'альтернативы', 'или'],
-            'uncertainty_markers': ['не уверен', 'сомневаюсь', 'может быть', 'возможно', 'наверное']
+            'uncertainty_markers': ['не уверен', 'сомневаюсь', 'может быть', 'возможно', 'наверное'],
+            'multiple_options': ['варианты', 'несколько вариантов', 'разные варианты', 'дай варианты', 'покажи варианты', '5 вариантов', '3 варианта', 'различные', 'разные идеи', r'\d+ вариант', r'дай \d+', r'покажи \d+', r'предложи \d+']
         }
         
         self.execution_patterns = {
-            'imperative_commands': ['сделай', 'создай', 'найди', 'покажи', 'напиши', 'исправь', 'нарисуй'],
-            'direct_requests': ['нужно', 'требуется', 'хочу', 'дай мне', 'мне нужен'],
+            'imperative_commands': ['сделай', 'создай', 'найди', 'покажи', 'напиши', 'исправь', 'нарисуй', 'сгенерируй'],
+            'direct_requests': ['нужно', 'требуется', 'мне нужен', 'дай конкретно', 'дай готовое'],
             'immediate_actions': ['сейчас', 'немедленно', 'прямо сейчас', 'быстро', 'срочно'],
-            'certainty_markers': ['точно', 'определенно', 'уверен', 'конкретно', 'именно']
+            'certainty_markers': ['точно', 'определенно', 'уверен', 'конкретно', 'именно'],
+            'single_result': ['один', 'одно', 'единственный', 'конкретный результат', 'готовый результат']
         }
     
     def _setup_semantic_signatures(self):
@@ -471,6 +473,15 @@ class SemanticAnalyzer:
         message_lower = message.lower()
         score = 0.0
         
+        # **КРИТИЧЕСКАЯ ЛОГИКА: Запросы нескольких вариантов = DISCUSSION**
+        import re
+        for phrase in self.discussion_patterns['multiple_options']:
+            if phrase.startswith(r'\d+'):  # Регулярное выражение
+                if re.search(phrase, message_lower):
+                    score += 5.0  # Очень высокий вес для числовых запросов вариантов
+            elif phrase in message_lower:
+                score += 5.0  # Очень высокий вес для множественных вариантов
+        
         # Вопросительные конструкции (вес 3.0)
         for word in self.discussion_patterns['question_starters']:
             if word in message_lower:
@@ -503,10 +514,25 @@ class SemanticAnalyzer:
         message_lower = message.lower()
         score = 0.0
         
-        # Императивные команды (вес 3.0)
+        # **КРИТИЧЕСКАЯ ЛОГИКА: Проверяем наличие запроса множественных вариантов**
+        import re
+        has_multiple_options_request = False
+        for phrase in self.discussion_patterns['multiple_options']:
+            if phrase.startswith(r'\d+'):  # Регулярное выражение
+                if re.search(phrase, message_lower):
+                    has_multiple_options_request = True
+                    break
+            elif phrase in message_lower:
+                has_multiple_options_request = True
+                break
+        
+        # Императивные команды (вес зависит от контекста)
         for word in self.execution_patterns['imperative_commands']:
             if word in message_lower:
-                score += 3.0
+                if has_multiple_options_request:
+                    score += 1.0  # Сильно ослабляем вес если есть запрос вариантов
+                else:
+                    score += 3.0  # Обычный вес
         
         # Прямые запросы (вес 2.5)
         for phrase in self.execution_patterns['direct_requests']:
@@ -522,6 +548,11 @@ class SemanticAnalyzer:
         for word in self.execution_patterns['certainty_markers']:
             if word in message_lower:
                 score += 1.8
+        
+        # Запросы единственного результата (вес 2.5)
+        for phrase in self.execution_patterns['single_result']:
+            if phrase in message_lower:
+                score += 2.5
         
         return score
 
