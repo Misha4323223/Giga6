@@ -6,7 +6,7 @@ import time
 import logging
 from datetime import datetime, timedelta
 from search_service import SearchService
-from semantic_analyzer import SemanticAnalyzer, RequestType
+from semantic_analyzer import SemanticAnalyzer, RequestType, IntentMode
 from vector_memory import VectorMemory
 
 class GigaChatModel:
@@ -113,12 +113,27 @@ class GigaChatModel:
                 'structure_response',  # Структурируем ответ
                 'cite_sources'  # Указываем источники
             ])
-        elif analysis.request_type == RequestType.IMAGE_GENERATION:
-            strategy['processing_hints'].extend([
-                'analyze_description',  # Анализируем описание
-                'enhance_prompt',  # Улучшаем промпт
-                'artistic_mode'  # Художественный режим
-            ])
+        elif analysis.request_type == RequestType.IMAGE:
+            # **Этап 5: Intent Mode логика для изображений**
+            if analysis.intent_mode == IntentMode.DISCUSSION:
+                strategy['processing_hints'].extend([
+                    'discuss_image_concepts',  # Обсуждать концепции изображения
+                    'suggest_styles',  # Предлагать стили
+                    'ask_clarifications',  # Задавать уточняющие вопросы
+                    'no_direct_generation'  # НЕ генерировать сразу
+                ])
+            elif analysis.intent_mode == IntentMode.EXECUTION:
+                strategy['processing_hints'].extend([
+                    'analyze_description',  # Анализируем описание
+                    'enhance_prompt',  # Улучшаем промпт
+                    'generate_image_directly',  # Прямая генерация
+                    'artistic_mode'  # Художественный режим
+                ])
+            else:  # HYBRID режим
+                strategy['processing_hints'].extend([
+                    'clarify_intent',  # Уточнить намерения
+                    'offer_options'  # Предложить варианты
+                ])
         elif analysis.request_type == RequestType.TECHNICAL_HELP:
             strategy['processing_hints'].extend([
                 'technical_mode',  # Технический режим
@@ -127,6 +142,23 @@ class GigaChatModel:
             ])
         elif analysis.confidence > 0.7:  # Высокая уверенность в анализе
             strategy['processing_hints'].append('confident_processing')
+        
+        # **Универсальная логика Intent Mode для всех типов запросов**
+        if analysis.intent_mode == IntentMode.DISCUSSION:
+            strategy['processing_hints'].extend([
+                'discussion_mode',  # Режим обсуждения
+                'suggest_options',  # Предлагать варианты
+                'encourage_questions'  # Поощрять вопросы
+            ])
+        elif analysis.intent_mode == IntentMode.HYBRID:
+            strategy['processing_hints'].extend([
+                'clarify_user_intent',  # Уточнить намерения пользователя
+                'offer_both_options'  # Предложить оба варианта
+            ])
+        
+        # Добавляем intent_mode в стратегию для последующего использования
+        strategy['intent_mode'] = analysis.intent_mode
+        strategy['intent_confidence'] = analysis.intent_confidence
         
         return strategy
     
@@ -378,6 +410,51 @@ class GigaChatModel:
 - Сначала определи тип запроса, потом действуй соответственно.
 
 Отвечай на русском языке кратко и по существу."""
+        
+        # **Этап 6: Адаптация промптов под Intent Mode**
+        if strategy:
+            intent_mode = strategy.get('intent_mode', IntentMode.EXECUTION)
+            request_type = strategy.get('type', RequestType.CONVERSATION)
+            
+            if intent_mode == IntentMode.DISCUSSION:
+                system_content += f"""
+
+=== РЕЖИМ ОБСУЖДЕНИЯ ===
+Пользователь НЕ готов к немедленному действию. Твоя задача:
+- Обсуждать варианты и возможности
+- Задавать уточняющие вопросы
+- Предлагать альтернативы
+- НЕ выполнять прямые действия (поиск/генерацию) без явного подтверждения
+- Помогать пользователю определиться с выбором
+
+Примеры обсуждения для изображений:
+- "Какой стиль изображения вы предпочитаете?"
+- "Рассмотрим несколько вариантов композиции..."
+- "Что именно вы хотели бы видеть на изображении?"
+
+Для поиска:
+- "Какие именно аспекты этой темы вас интересуют?"
+- "Хотели бы узнать про текущую ситуацию или историческую справку?"
+"""
+            elif intent_mode == IntentMode.EXECUTION:
+                system_content += f"""
+
+=== РЕЖИМ ИСПОЛНЕНИЯ ===
+Пользователь готов к немедленному действию. Действуй решительно:
+- Выполняй запрос без лишних вопросов
+- Используй доступные инструменты (поиск/генерацию)
+- Предоставляй конкретные результаты
+- Минимум обсуждения, максимум действия
+"""
+            elif intent_mode == IntentMode.HYBRID:
+                system_content += f"""
+
+=== ГИБРИДНЫЙ РЕЖИМ ===
+Намерения пользователя неясны. Уточни и предложи варианты:
+- "Хотите обсудить варианты или сразу перейти к действию?"
+- "Могу рассказать подробнее или сразу выполнить запрос?"
+- Предложи оба пути: обсуждение И исполнение
+"""
         
         # Адаптируем системный промпт на основе семантической стратегии
         if strategy and strategy.get('system_prompt'):

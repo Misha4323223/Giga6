@@ -10,11 +10,18 @@ from collections import Counter
 class RequestType(Enum):
     """Типы запросов пользователя"""
     INFORMATION_SEARCH = "information_search"  # Поиск актуальной информации
-    IMAGE_GENERATION = "image_generation"      # Генерация изображений
+    IMAGE = "image"                           # Работа с изображениями (генерация/обсуждение)
     CONVERSATION = "conversation"              # Обычный разговор
     CREATIVE_WRITING = "creative_writing"      # Творческое письмо
     TECHNICAL_HELP = "technical_help"          # Техническая помощь
     MIXED = "mixed"                           # Смешанный запрос
+
+
+class IntentMode(Enum):
+    """Режим намерения пользователя"""
+    DISCUSSION = "discussion"  # Обсуждение, планирование, консультация
+    EXECUTION = "execution"    # Прямое исполнение, действие
+    HYBRID = "hybrid"         # Смешанный режим - требует уточнения
 
 
 class Priority(Enum):
@@ -36,6 +43,8 @@ class SemanticAnalysis:
     context_relevance: float
     suggested_strategy: str
     system_prompt_adaptation: str
+    intent_mode: 'IntentMode'  # Режим намерения: обсуждение/исполнение/гибрид
+    intent_confidence: float   # Уверенность в определении режима намерения
 
 
 class SemanticAnalyzer:
@@ -72,11 +81,12 @@ class SemanticAnalyzer:
                 r'когда|где|почему|зачем|сколько',
                 r'статистика|рейтинг|сравнение'
             ],
-            RequestType.IMAGE_GENERATION: [
+            RequestType.IMAGE: [
                 r'нарисуй|создай изображение|сгенерируй изображение|создай картинку',
                 r'покажи как выглядит|визуализируй|изобрази',
                 r'/generate|/image|/draw',
-                r'хочу увидеть|покажи фото|создай рисунок'
+                r'хочу увидеть|покажи фото|создай рисунок',
+                r'как будет выглядеть|какой стиль|что думаешь о|посоветуй для изображения'
             ],
             RequestType.CREATIVE_WRITING: [
                 r'напиши стих|сочини|придумай историю|создай рассказ',
@@ -89,6 +99,22 @@ class SemanticAnalyzer:
                 r'помоги с|объясни код|проверь код'
             ]
         }
+        
+        # **Этап 2: Универсальные паттерны DISCUSSION vs EXECUTION**
+        self.discussion_patterns = {
+            'question_starters': ['как', 'что', 'какой', 'какая', 'какие', 'где', 'когда', 'почему'],
+            'consultation_words': ['посоветуй', 'предложи', 'помоги выбрать', 'что думаешь', 'стоит ли'],
+            'planning_indicators': ['планирую', 'собираюсь', 'думаю о том', 'хочу обсудить', 'перед тем как'],
+            'comparison_words': ['лучше', 'хуже', 'сравни', 'варианты', 'альтернативы', 'или'],
+            'uncertainty_markers': ['не уверен', 'сомневаюсь', 'может быть', 'возможно', 'наверное']
+        }
+        
+        self.execution_patterns = {
+            'imperative_commands': ['сделай', 'создай', 'найди', 'покажи', 'напиши', 'исправь', 'нарисуй'],
+            'direct_requests': ['нужно', 'требуется', 'хочу', 'дай мне', 'мне нужен'],
+            'immediate_actions': ['сейчас', 'немедленно', 'прямо сейчас', 'быстро', 'срочно'],
+            'certainty_markers': ['точно', 'определенно', 'уверен', 'конкретно', 'именно']
+        }
     
     def _setup_semantic_signatures(self):
         """Настройка семантических подписей для каждого типа запроса"""
@@ -100,11 +126,12 @@ class SemanticAnalyzer:
                 'action_words': ['расскажи', 'объясни', 'покажи', 'найди', 'узнай', 'проверь', 'сравни'],
                 'topic_indicators': ['последние', 'актуальные', 'свежие', 'новые', 'текущие', 'сегодня', 'сейчас']
             },
-            RequestType.IMAGE_GENERATION: {
+            RequestType.IMAGE: {
                 'core_words': ['изображение', 'картинка', 'рисунок', 'фото', 'иллюстрация', 'визуализация'],
                 'action_words': ['нарисуй', 'создай', 'сгенерируй', 'изобрази', 'покажи', 'визуализируй', 'сделай'],
                 'style_words': ['стиль', 'художественный', 'реалистичный', 'мультяшный', 'аниме', 'фантастический'],
-                'descriptive': ['красивый', 'яркий', 'детальный', 'цветной', 'черно-белый', 'большой', 'маленький']
+                'descriptive': ['красивый', 'яркий', 'детальный', 'цветной', 'черно-белый', 'большой', 'маленький'],
+                'discussion_words': ['как', 'какой', 'варианты', 'идеи', 'концепция', 'подход']
             },
             RequestType.CREATIVE_WRITING: {
                 'core_words': ['стих', 'стихотворение', 'рассказ', 'история', 'текст', 'пост', 'статья'],
@@ -170,6 +197,9 @@ class SemanticAnalyzer:
         # Адаптируем системный промпт
         prompt_adaptation = self._adapt_system_prompt(request_type, intent, entities)
         
+        # **Этап 3: Классификация Intent Mode (DISCUSSION vs EXECUTION)**
+        intent_mode, intent_confidence = self._classify_intent_mode(message, chat_history)
+        
         return SemanticAnalysis(
             request_type=request_type,
             priority=priority,
@@ -179,7 +209,9 @@ class SemanticAnalyzer:
             intent=intent,
             context_relevance=context_relevance,
             suggested_strategy=strategy,
-            system_prompt_adaptation=prompt_adaptation
+            system_prompt_adaptation=prompt_adaptation,
+            intent_mode=intent_mode,
+            intent_confidence=intent_confidence
         )
     
     def _classify_by_patterns(self, message: str) -> Tuple[RequestType, float]:
@@ -308,7 +340,7 @@ class SemanticAnalyzer:
         """Определение конкретного намерения пользователя"""
         intents = {
             RequestType.INFORMATION_SEARCH: "получить актуальную информацию",
-            RequestType.IMAGE_GENERATION: "создать визуальный контент",
+            RequestType.IMAGE: "создать визуальный контент",
             RequestType.CONVERSATION: "поддержать диалог",
             RequestType.CREATIVE_WRITING: "создать творческий текст",
             RequestType.TECHNICAL_HELP: "решить техническую задачу"
@@ -354,7 +386,7 @@ class SemanticAnalyzer:
     def _determine_priority(self, request_type: RequestType, entities: List[str], keywords: List[str]) -> Priority:
         """Определение приоритета обработки"""
         # Высокий приоритет для информационных запросов и генерации изображений
-        if request_type in [RequestType.INFORMATION_SEARCH, RequestType.IMAGE_GENERATION]:
+        if request_type in [RequestType.INFORMATION_SEARCH, RequestType.IMAGE]:
             return Priority.HIGH
         
         # Средний приоритет для технической помощи
@@ -372,7 +404,7 @@ class SemanticAnalyzer:
         """Создание стратегии обработки запроса"""
         strategies = {
             RequestType.INFORMATION_SEARCH: "Активировать поиск информации → Анализ результатов → Структурированный ответ",
-            RequestType.IMAGE_GENERATION: "Анализ описания → Оптимизация промпта → Генерация изображения → Описание результата",
+            RequestType.IMAGE: "Анализ описания → Оптимизация промпта → Генерация изображения → Описание результата",
             RequestType.CONVERSATION: "Контекстуальный диалог → Поддержание беседы",
             RequestType.CREATIVE_WRITING: "Анализ творческого задания → Генерация контента → Стилистическая обработка",
             RequestType.TECHNICAL_HELP: "Анализ технической проблемы → Поиск решения → Пошаговые инструкции"
@@ -395,9 +427,9 @@ class SemanticAnalyzer:
 Действия: Обязательно использовать поиск, структурировать ответ, указывать источники
 Стиль: Информативный, фактический""",
 
-            RequestType.IMAGE_GENERATION: """РЕЖИМ: ГЕНЕРАЦИЯ ИЗОБРАЖЕНИЙ  
+            RequestType.IMAGE: """РЕЖИМ: РАБОТА С ИЗОБРАЖЕНИЯМИ  
 Приоритет: Детальность описания и художественная ценность
-Действия: Проанализировать описание, обогатить промпт, создать изображение
+Действия: Проанализировать описание, обогатить промпт, создать изображение или обсудить варианты
 Стиль: Творческий, визуально-ориентированный""",
 
             RequestType.CONVERSATION: """РЕЖИМ: ДИАЛОГ
@@ -430,4 +462,112 @@ class SemanticAnalyzer:
         return (f"Тип: {analysis.request_type.value}, "
                 f"Уверенность: {analysis.confidence:.2f}, "
                 f"Приоритет: {analysis.priority.value}, "
-                f"Намерение: {analysis.intent}")
+                f"Намерение: {analysis.intent}, "
+                f"Режим: {analysis.intent_mode.value}")
+    
+    # **Этап 3: Методы классификации Intent Mode**
+    def _calculate_discussion_score(self, message: str) -> float:
+        """Вычисляет оценку для режима DISCUSSION"""
+        message_lower = message.lower()
+        score = 0.0
+        
+        # Вопросительные конструкции (вес 3.0)
+        for word in self.discussion_patterns['question_starters']:
+            if word in message_lower:
+                score += 3.0
+        
+        # Консультативные слова (вес 2.8)
+        for phrase in self.discussion_patterns['consultation_words']:
+            if phrase in message_lower:
+                score += 2.8
+        
+        # Индикаторы планирования (вес 2.5)
+        for phrase in self.discussion_patterns['planning_indicators']:
+            if phrase in message_lower:
+                score += 2.5
+        
+        # Слова сравнения (вес 2.0)
+        for word in self.discussion_patterns['comparison_words']:
+            if word in message_lower:
+                score += 2.0
+        
+        # Маркеры неуверенности (вес 1.5)
+        for phrase in self.discussion_patterns['uncertainty_markers']:
+            if phrase in message_lower:
+                score += 1.5
+        
+        return score
+
+    def _calculate_execution_score(self, message: str) -> float:
+        """Вычисляет оценку для режима EXECUTION"""
+        message_lower = message.lower()
+        score = 0.0
+        
+        # Императивные команды (вес 3.0)
+        for word in self.execution_patterns['imperative_commands']:
+            if word in message_lower:
+                score += 3.0
+        
+        # Прямые запросы (вес 2.5)
+        for phrase in self.execution_patterns['direct_requests']:
+            if phrase in message_lower:
+                score += 2.5
+        
+        # Маркеры немедленности (вес 2.0)
+        for phrase in self.execution_patterns['immediate_actions']:
+            if phrase in message_lower:
+                score += 2.0
+        
+        # Маркеры уверенности (вес 1.8)
+        for word in self.execution_patterns['certainty_markers']:
+            if word in message_lower:
+                score += 1.8
+        
+        return score
+
+    def _classify_intent_mode(self, message: str, chat_history: Optional[List[Dict]] = None) -> Tuple[IntentMode, float]:
+        """Главный метод классификации Intent Mode"""
+        discussion_score = self._calculate_discussion_score(message)
+        execution_score = self._calculate_execution_score(message)
+        
+        # Контекстный анализ предыдущих сообщений
+        context_bonus = self._analyze_intent_context(chat_history) if chat_history else 0.0
+        
+        # Применяем контекстный бонус
+        if context_bonus > 0:
+            execution_score += context_bonus  # Если ранее обсуждали, больше шансов на исполнение
+        
+        # Определяем режим
+        if discussion_score > execution_score + 0.5:
+            confidence = min(0.95, discussion_score / (discussion_score + execution_score + 1))
+            return IntentMode.DISCUSSION, confidence
+        elif execution_score > discussion_score + 0.5:
+            confidence = min(0.95, execution_score / (discussion_score + execution_score + 1))
+            return IntentMode.EXECUTION, confidence
+        else:
+            # HYBRID режим - требует уточнения
+            total_score = discussion_score + execution_score
+            confidence = 0.3 + (total_score / 20)  # Низкая уверенность для гибридного режима
+            return IntentMode.HYBRID, min(0.7, confidence)
+
+    def _analyze_intent_context(self, chat_history: List[Dict]) -> float:
+        """Анализирует предыдущие сообщения для контекстного определения intent mode"""
+        if not chat_history or len(chat_history) < 2:
+            return 0.0
+        
+        # Проверяем последние 3 сообщения на наличие discussion паттернов
+        recent_messages = chat_history[-3:]
+        discussion_count = 0
+        
+        for msg in recent_messages:
+            if isinstance(msg, dict) and 'content' in msg:
+                content = msg['content'].lower()
+                # Если есть вопросы или обсуждение - увеличиваем шанс на execution в следующем сообщении
+                for pattern_group in self.discussion_patterns.values():
+                    for pattern in pattern_group:
+                        if pattern in content:
+                            discussion_count += 1
+                            break
+        
+        # Если было обсуждение, повышаем шанс исполнения
+        return discussion_count * 1.0  # Бонус к execution score
