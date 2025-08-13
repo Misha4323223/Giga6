@@ -227,13 +227,19 @@ class GigaChatModel:
             
         return optimized_query
     
-    def _save_to_memory(self, user_message: str, response: str, analysis):
+    def _save_to_memory(self, user_message: str, response, analysis):
         """Сохранение взаимодействия в векторную память"""
         try:
-            # Извлекаем только текстовую часть ответа (без изображений)
-            clean_response = response
-            if "Изображение:" in response:
-                clean_response = response.split("Изображение:")[0].strip()
+            # Обрабатываем разные типы ответов
+            if isinstance(response, dict):
+                # Если ответ - словарь (изображение), извлекаем текстовое сообщение
+                clean_response = response.get('message', str(response))
+            else:
+                # Обычный строковый ответ
+                clean_response = str(response)
+                # Извлекаем только текстовую часть ответа (без изображений)
+                if "Изображение:" in clean_response:
+                    clean_response = clean_response.split("Изображение:")[0].strip()
             
             # Сохраняем в память
             memory_id = self.vector_memory.add_memory(user_message, clean_response, analysis)

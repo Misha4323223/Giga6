@@ -204,7 +204,7 @@ def get_smart_search_stats():
     """Получение статистики умной поисковой системы"""
     try:
         search_service = ai_model.search_service
-        if not search_service.smart_search_enabled:
+        if not search_service.smart_search_enabled or not search_service.smart_engine:
             return jsonify({
                 'status': 'disabled',
                 'message': 'Умная поисковая система отключена'
