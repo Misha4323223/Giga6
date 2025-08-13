@@ -82,6 +82,11 @@ class GigaChatModel:
         analysis = self.semantic_analyzer.analyze(user_message, chat_history)
         logging.info(f"Семантический анализ: {self.semantic_analyzer.get_analysis_summary(analysis)}")
         
+        # **КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: Проверка Intent Mode для изображений**
+        if analysis.request_type == RequestType.IMAGE and analysis.intent_mode == IntentMode.DISCUSSION:
+            logging.info(f"Обнаружен DISCUSSION режим для изображений - переходим к обсуждению вариантов")
+            return self._handle_image_discussion(user_message, analysis)
+        
         # ЭТАП 2: Адаптируем стратегию на основе анализа
         adapted_strategy = self._adapt_processing_strategy(analysis, user_message, chat_history)
         
@@ -536,3 +541,62 @@ class GigaChatModel:
             'message': 'GigaChat готов к работе',
             'model': 'GigaChat API'
         }
+    
+    def _handle_image_discussion(self, user_message, analysis):
+        """Обработка запросов изображений в режиме DISCUSSION"""
+        
+        # Специальный промпт для обсуждения концепций изображений
+        discussion_prompt = f"""Пользователь запросил создание изображения, но просит рассмотреть ВАРИАНТЫ концепций.
+
+ЗАПРОС: {user_message}
+
+ИНСТРУКЦИЯ: 
+1. НЕ создавай изображение сразу
+2. Предложи 3-5 различных концептуальных вариантов/идей 
+3. Опиши каждый вариант детально (стиль, композиция, цветовая палитра)
+4. Спроси у пользователя, какой вариант ему больше нравится
+5. Будь креативным и предложи разнообразные подходы
+
+Сфокусируйся на ОБСУЖДЕНИИ концепций, а не на генерации изображения."""
+        
+        try:
+            messages = [
+                {
+                    "role": "system",
+                    "content": discussion_prompt
+                },
+                {
+                    "role": "user", 
+                    "content": user_message
+                }
+            ]
+            
+            headers = {
+                'Authorization': f'Bearer {self.access_token}',
+                'Content-Type': 'application/json'
+            }
+            
+            payload = {
+                "model": "GigaChat",
+                "messages": messages,
+                "temperature": 0.8,  # Более высокая температура для креативности
+                "max_tokens": 2000
+            }
+            
+            response = requests.post(
+                'https://gigachat.devices.sberbank.ru/api/v1/chat/completions',
+                headers=headers,
+                json=payload,
+                verify=False
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return result['choices'][0]['message']['content']
+            else:
+                logging.error(f"Ошибка GigaChat API в режиме обсуждения: {response.status_code}")
+                return "Давайте обсудим варианты для вашего изображения. Какой стиль вас интересует больше?"
+                
+        except Exception as e:
+            logging.error(f"Ошибка при обсуждении изображения: {str(e)}")
+            return "Давайте обсудим варианты для вашего изображения. Какой стиль вас интересует больше?"
